@@ -1,0 +1,259 @@
+"""Steps 4 and 5: turn sections into numbers and search them two ways.
+
+- Meaning search: multilingual-e5-small (understands English and Urdu), run with ONNX Runtime so no
+  GPU or PyTorch is needed. Vectors are saved to data/index/ so they are built once, not on every start.
+- Word search: BM25 over the law name, heading and text, for exact words and legal terms.
+- Section numbers: "section 15", "s. 302", "دفعہ 489" or "PPC 420" in a question pulls that exact
+  section to the top.
+
+The two rankings are joined with reciprocal rank fusion. Only laws for the chosen province (plus federal
+laws, which apply everywhere) are searched, so one province's law is never mixed with another's.
+
+Build the index:  python -m utils.search build
+Try a question:   python -m utils.search "landlord not returning security"
+"""
+
+from __future__ import annotations
+
+import json
+import re
+import sys
+from dataclasses import dataclass
+from pathlib import Path
+
+import numpy as np
+
+ROOT = Path(__file__).resolve().parent.parent
+SECTIONS = ROOT / "data" / "sections.jsonl"
+INDEX_DIR = ROOT / "data" / "index"
+MODEL_DIR = ROOT / "models" / "multilingual-e5-small"
+HF_REPO = "Xenova/multilingual-e5-small"
+MODEL_FILES = {"tokenizer.json": "tokenizer.json", "model.onnx": "onnx/model_quantized.onnx"}
+MAX_TOKENS = 512
+RRF_K = 60
+
+# Short names people use for the laws, so "PPC 420" or "rent act section 15" finds the right law.
+LAW_ALIASES = {
+    "ppc_1860": ["ppc", "penal code", "pakistan penal code", "تعزیرات پاکستان"],
+    "contract_act_1872": ["contract act"],
+    "specific_relief_act_1877": ["specific relief"],
+    "transfer_of_property_act_1882": ["transfer of property", "tpa"],
+    "muslim_family_laws_ordinance_1961": ["muslim family laws", "mflo", "family laws ordinance"],
+    "payment_of_wages_act_1936": ["payment of wages", "wages act"],
+    "family_courts_act_1964": ["family courts act", "family court act"],
+    "punjab_consumer_protection_act_2005": ["consumer protection"],
+    "punjab_rented_premises_act_2009": ["rented premises", "rent act"],
+    "harassment_at_workplace_act_2010": ["harassment", "workplace act"],
+    "punjab_women_violence_act_2016": ["protection of women against violence", "women against violence"],
+}
+# Common Urdu and Roman Urdu words for legal matters, added to the question in English so both searches can
+# match the English law text. Only adds words; the original question is kept.
+GLOSSARY = {
+    "kiraydar": "tenant", "kirayedar": "tenant", "kiraya": "rent", "kiraye": "rent", "makan malik": "landlord",
+    "malik makan": "landlord", "nikala": "eviction evict", "nikalna": "eviction evict", "bedakhli": "eviction",
+    "zamanat": "security deposit", "chori": "theft", "saza": "punishment", "dhoka": "cheating", "dhoke": "cheating",
+    "qatl": "qatl murder", "talaq": "talaq divorce", "khula": "khula dissolution of marriage", "nikah": "marriage nikah",
+    "doosri shadi": "polygamy second marriage", "dusri shadi": "polygamy second marriage", "shadi": "marriage",
+    "nan nafqa": "maintenance", "nafqa": "maintenance", "kharcha": "maintenance", "haq mehr": "dower",
+    "tankhwah": "wages salary payment", "tankha": "wages salary payment", "mulazmat": "employment employer",
+    "harassment": "harassment", "hirasani": "harassment", "tashaddud": "violence", "maar peet": "violence hurt",
+    "khareedari": "purchase consumer", "kharab cheez": "defective product", "jaidad": "property", "hiba": "gift",
+    "muahida": "agreement contract", "muahide": "agreement contract", "bachay": "child guardian",
+    # English everyday words for the terms the laws use
+    "security money": "security advance rent pagri", "security deposit": "security advance rent pagri",
+    "deposit": "security advance rent", "advance": "advance rent security",
+    # Urdu script
+    "کرایہ دار": "tenant", "کرایہ": "rent", "مالک مکان": "landlord", "بے دخلی": "eviction", "چوری": "theft",
+    "سزا": "punishment", "دھوکہ": "cheating", "دھوکا": "cheating", "قتل": "qatl murder", "طلاق": "talaq divorce",
+    "خلع": "khula dissolution of marriage", "نکاح": "marriage", "دوسری شادی": "polygamy second marriage",
+    "نان نفقہ": "maintenance", "حق مہر": "dower", "تنخواہ": "wages salary", "ہراسانی": "harassment",
+    "تشدد": "violence", "جائیداد": "property", "ہبہ": "gift", "معاہدہ": "agreement contract",
+}
+
+
+def expand(question: str) -> str:
+    q = question.lower()
+    extra = [en for term, en in GLOSSARY.items() if term in q]
+    return question + (" (" + " ".join(extra) + ")" if extra else "")
+
+
+SECTION_REF = re.compile(r"(?:\bsection|\bsec\.?|\bs\.|دفعہ|دفعه)\s*(\d{1,3}(?:-?[A-Za-z]{1,2})?)\b|\b(\d{1,3}(?:-?[A-Z])?)\s*(?:ppc|PPC)\b", re.I)
+
+
+@dataclass
+class Hit:
+    section: dict
+    score: float
+    why: str
+
+
+def load_sections() -> list[dict]:
+    return [json.loads(line) for line in SECTIONS.read_text(encoding="utf-8").splitlines() if line.strip()]
+
+
+def norm_num(n: str) -> str:
+    return n.replace("-", "").upper()
+
+
+# ---------------------------------------------------------------- embeddings
+
+class Embedder:
+    """multilingual-e5-small via ONNX Runtime. e5 expects "query: " and "passage: " prefixes."""
+
+    def __init__(self, model_dir: Path = MODEL_DIR):
+        import onnxruntime as ort
+        from tokenizers import Tokenizer
+
+        paths = {k: model_dir / k for k in MODEL_FILES}
+        if not all(p.exists() for p in paths.values()):
+            paths = self._download(model_dir)
+        self.tok = Tokenizer.from_file(str(paths["tokenizer.json"]))
+        self.tok.enable_truncation(MAX_TOKENS)
+        self.tok.enable_padding(pad_id=1, pad_token="<pad>")
+        self.sess = ort.InferenceSession(str(paths["model.onnx"]), providers=["CPUExecutionProvider"])
+        self.inputs = {i.name for i in self.sess.get_inputs()}
+
+    @staticmethod
+    def _download(model_dir: Path) -> dict:
+        """First run on a new machine (e.g. the hosted app): fetch the model files from Hugging Face."""
+        from huggingface_hub import hf_hub_download
+
+        return {k: Path(hf_hub_download(HF_REPO, remote)) for k, remote in MODEL_FILES.items()}
+
+    def encode(self, texts: list[str], batch: int = 16) -> np.ndarray:
+        out = []
+        for i in range(0, len(texts), batch):
+            enc = self.tok.encode_batch(texts[i : i + batch])
+            ids = np.array([e.ids for e in enc], dtype=np.int64)
+            mask = np.array([e.attention_mask for e in enc], dtype=np.int64)
+            feed = {"input_ids": ids, "attention_mask": mask}
+            if "token_type_ids" in self.inputs:
+                feed["token_type_ids"] = np.zeros_like(ids)
+            hidden = self.sess.run(None, feed)[0]
+            summed = (hidden * mask[..., None]).sum(1)
+            vecs = summed / np.clip(mask.sum(1, keepdims=True), 1, None)
+            out.append(vecs / np.linalg.norm(vecs, axis=1, keepdims=True))
+        return np.vstack(out).astype("float32")
+
+
+def passage_text(s: dict) -> str:
+    return f"passage: {s['law']} {s['year']}, section {s['section']}: {s['heading']}. {s['text']}"
+
+
+def heading_text(s: dict) -> str:
+    return f"passage: {s['law']}, section {s['section']}: {s['heading']}"
+
+
+def build_index():
+    """Two vectors per section: the full text (first 512 tokens) and the heading alone. Long sections are cut
+    at 512 tokens by the model, so the heading vector keeps their subject findable."""
+    import faiss
+
+    sections = load_sections()
+    emb = Embedder()
+    INDEX_DIR.mkdir(parents=True, exist_ok=True)
+    for name, fn in (("sections", passage_text), ("headings", heading_text)):
+        vecs = emb.encode([fn(s) for s in sections])
+        index = faiss.IndexFlatIP(vecs.shape[1])
+        index.add(vecs)
+        faiss.write_index(index, str(INDEX_DIR / f"{name}.faiss"))
+    (INDEX_DIR / "ids.json").write_text(json.dumps([s["id"] for s in sections]), encoding="utf-8")
+    print(f"indexed {len(sections)} sections, {vecs.shape[1]} dimensions")
+
+
+# ---------------------------------------------------------------- word search
+
+TOKEN = re.compile(r"[a-z0-9]+(?:-[a-z0-9]+)?")
+STOP = set("a an the of to in on for by and or is are be was were it this that with as at from under any shall may such".split())
+
+
+def words(text: str) -> list[str]:
+    return [w for w in TOKEN.findall(text.lower()) if w not in STOP]
+
+
+# ---------------------------------------------------------------- hybrid search
+
+class LawSearch:
+    def __init__(self, embedder: Embedder | None = None):
+        import faiss
+        from rank_bm25 import BM25Okapi
+
+        self.sections = load_sections()
+        ids = json.loads((INDEX_DIR / "ids.json").read_text(encoding="utf-8"))
+        if ids != [s["id"] for s in self.sections]:
+            raise RuntimeError("The saved index does not match data/sections.jsonl. Run: python -m utils.search build")
+        self.index = faiss.read_index(str(INDEX_DIR / "sections.faiss"))
+        self.head_index = faiss.read_index(str(INDEX_DIR / "headings.faiss"))
+        self.embedder = embedder or Embedder()
+        self.bm25 = BM25Okapi([words(f"{s['law']} {s['heading']} {s['heading']} {s['text']}") for s in self.sections])
+        self.by_law_num: dict[tuple[str, str], list[int]] = {}
+        for i, s in enumerate(self.sections):
+            self.by_law_num.setdefault((s["law_id"], norm_num(s["section"])), []).append(i)
+
+    def allowed(self, province: str) -> np.ndarray:
+        """Federal laws apply everywhere; a province's own laws only when that province is chosen."""
+        return np.array([s["province"] == "Federal" or s["province"] == province for s in self.sections])
+
+    def laws_named(self, question: str) -> list[str]:
+        q = question.lower()
+        return [law for law, names in LAW_ALIASES.items() if any(n in q for n in names)]
+
+    def exact_sections(self, question: str, ok: np.ndarray) -> list[int]:
+        nums = [norm_num(a or b) for a, b in SECTION_REF.findall(question)]
+        if not nums:
+            return []
+        named = self.laws_named(question) or (["ppc_1860"] if re.search(r"ppc", question, re.I) else [])
+        hits = []
+        for n in nums:
+            laws = named or sorted({s["law_id"] for s in self.sections})
+            for law in laws:
+                for i in self.by_law_num.get((law, n), []):
+                    if ok[i]:
+                        hits.append(i)
+        return hits
+
+    def search(self, question: str, province: str = "Punjab", k: int = 5) -> list[Hit]:
+        ok = self.allowed(province)
+        n = len(self.sections)
+
+        query = expand(question)
+        qv = self.embedder.encode([f"query: {query}"])
+        _, order = self.index.search(qv, n)
+        vec_rank = [i for i in order[0] if ok[i]]
+        _, horder = self.head_index.search(qv, n)
+        head_rank = [i for i in horder[0] if ok[i]]
+
+        bm = self.bm25.get_scores(words(query))
+        word_rank = [i for i in np.argsort(-bm) if ok[i] and bm[i] > 0]
+
+        fused: dict[int, float] = {}
+        for ranking in (vec_rank, head_rank, word_rank):
+            for rank, i in enumerate(ranking[:100]):
+                fused[i] = fused.get(i, 0) + 1 / (RRF_K + rank + 1)
+
+        # A law named in the question ("rent act", "PPC") gets a small lift.
+        named = set(self.laws_named(question))
+        for i in fused:
+            if self.sections[i]["law_id"] in named:
+                fused[i] += 0.01
+
+        hits, seen = [], set()
+        for i in self.exact_sections(question, ok):
+            hits.append(Hit(self.sections[i], 1.0, "section number in question"))
+            seen.add(i)
+        for i, score in sorted(fused.items(), key=lambda x: -x[1]):
+            if i not in seen:
+                hits.append(Hit(self.sections[i], score, "meaning + words"))
+                seen.add(i)
+            if len(hits) >= k:
+                break
+        return hits[:k]
+
+
+if __name__ == "__main__":
+    if sys.argv[1:] == ["build"]:
+        build_index()
+    else:
+        s = LawSearch()
+        for h in s.search(" ".join(sys.argv[1:])):
+            print(f"{h.score:.4f}  {h.section['law']} {h.section['year']} s.{h.section['section']}  {h.section['heading']}")

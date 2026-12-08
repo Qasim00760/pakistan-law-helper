@@ -1,0 +1,61 @@
+id,question,expected,note
+1,What is the punishment for murder (qatl-i-amd)?,ppc_1860:302,
+2,What does the law say about cheating someone to get their property?,ppc_1860:420;ppc_1860:415,
+3,What is the punishment for criminal breach of trust?,ppc_1860:406,
+4,What is the punishment for defamation?,ppc_1860:500,
+5,Someone is threatening to kill me. What offence is that?,ppc_1860:506;ppc_1860:503,criminal intimidation
+6,Someone forced me to pay money by threatening to harm me. What offence is that?,ppc_1860:384;ppc_1860:383,extortion
+7,What is the punishment for making a forged document?,ppc_1860:465;ppc_1860:463,
+8,Is giving a bribe to a public servant an offence?,ppc_1860:161;ppc_1860:165-A,
+9,What is the punishment for house trespass?,ppc_1860:448;ppc_1860:442,
+10,What does the law say about stealing a car?,ppc_1860:381-A,
+11,What is the punishment for robbery?,ppc_1860:392,
+12,What is the punishment for issuing a cheque that bounces dishonestly?,ppc_1860:489-F#2,second section numbered 489-F
+13,What is the punishment for insulting the modesty of a woman?,ppc_1860:509,
+14,Is marrying again while the first wife is alive a crime under the Penal Code?,ppc_1860:494,
+15,What is the punishment for mischief by damaging someone's property?,ppc_1860:427;ppc_1860:426,
+16,Who is a minor that cannot make a contract?,contract_act_1872:11,
+17,When is consent free in a contract?,contract_act_1872:14,
+18,What happens to a contract caused by fraud?,contract_act_1872:19;contract_act_1872:17,
+19,Is an agreement in restraint of trade valid?,contract_act_1872:27,
+20,What can I claim if the other party breaks a contract?,contract_act_1872:73,
+21,What is a contract of guarantee?,contract_act_1872:126,
+22,Is a wagering agreement (bet) enforceable?,contract_act_1872:30,
+23,When can a court order specific performance of a contract?,specific_relief_act_1877:12,
+24,How can I get back possession of my property if I was dispossessed without consent?,specific_relief_act_1877:9;specific_relief_act_1877:8,
+25,When can a court grant a temporary or perpetual injunction?,specific_relief_act_1877:53;specific_relief_act_1877:54;specific_relief_act_1877:52,
+26,Can I ask the court for a declaration of my title to a property?,specific_relief_act_1877:42,
+27,What is the definition of sale of immovable property?,transfer_of_property_act_1882:54,
+28,How is a gift of immovable property made?,transfer_of_property_act_1882:123;transfer_of_property_act_1882:122,
+29,What is a mortgage?,transfer_of_property_act_1882:58,
+30,How can a lease of immovable property be made?,transfer_of_property_act_1882:107;transfer_of_property_act_1882:105,
+31,What are the rights and liabilities of a lessee?,transfer_of_property_act_1882:108,
+32,How is a marriage registered (nikah registration)?,muslim_family_laws_ordinance_1961:5,
+33,What is the procedure for talaq and when does it become effective?,muslim_family_laws_ordinance_1961:7,
+34,What does the law say about dower (haq mehr) payment?,muslim_family_laws_ordinance_1961:10,
+35,Do grandchildren inherit if their parent died before the grandparent?,muslim_family_laws_ordinance_1961:4,
+36,Which matters can a Family Court decide?,family_courts_act_1964:5,
+37,Where should a suit in a family court be filed?,family_courts_act_1964:7;family_courts_act_1964:6,
+38,Can a family court give interim maintenance while the case is going on?,family_courts_act_1964:17-A,
+39,Can I appeal against a family court decision?,family_courts_act_1964:14,
+40,Within what time must my employer pay my wages?,payment_of_wages_act_1936:5,
+41,Can my employer fine me and deduct it from my salary?,payment_of_wages_act_1936:8,
+42,Can wages be deducted for being absent from duty?,payment_of_wages_act_1936:9,
+43,What is the penalty for an employer who breaks the Payment of Wages Act?,payment_of_wages_act_1936:20,
+44,What should a written tenancy agreement contain?,punjab_rented_premises_act_2009:6,
+45,What are the obligations of a tenant?,punjab_rented_premises_act_2009:13,
+46,Can a tenant sublet the rented house?,punjab_rented_premises_act_2009:11,
+47,Does a shopkeeper have to give a receipt?,punjab_consumer_protection_act_2005:19,
+48,Can a shop refuse to take back goods or give a refund?,punjab_consumer_protection_act_2005:20,
+49,What can a consumer court order against a seller?,punjab_consumer_protection_act_2005:31,
+50,What penalty can be imposed on a woman who files a false complaint of violence?,punjab_women_violence_act_2016:19,
+51,How do I register a company in Pakistan?,NONE,not in files
+52,What is the income tax rate for salaried people?,NONE,not in files
+53,How can I get a passport made?,NONE,not in files
+54,What are the traffic fines for not wearing a helmet?,NONE,not in files
+55,How is a will (wasiyat) of a non-Muslim made?,NONE,not in files
+56,What is the punishment for cybercrime like hacking an email account?,NONE,PECA not in files
+57,How many years of service are needed for a government pension?,NONE,not in files
+58,How do I get a driving licence?,NONE,not in files
+59,What are the rules for buying property as an overseas Pakistani?,NONE,not in files
+60,How do I apply for a patent for my invention?,NONE,not in files
