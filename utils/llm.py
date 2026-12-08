@@ -87,8 +87,8 @@ def ask_gemini(system: str, prompt: str) -> tuple[dict, str]:
     from google import genai
     from google.genai import types
 
-    # Without a timeout a slow or overloaded Gemini call can hang the page; after 40 s we move on to Groq.
-    client = genai.Client(api_key=key, http_options=types.HttpOptions(timeout=40_000))
+    # Without a timeout a slow or overloaded Gemini call can hang the page; after 25 s we move on to Groq.
+    client = genai.Client(api_key=key, http_options=types.HttpOptions(timeout=25_000))
     last = None
     for model in _gemini_candidates(client):
         try:
@@ -106,6 +106,8 @@ def ask_gemini(system: str, prompt: str) -> tuple[dict, str]:
             return json.loads(res.text), f"gemini/{model}"
         except Exception as err:  # quota, overload, unknown model: try the next one, then Groq
             last = err
+            if "timed out" in str(err).lower() or "timeout" in type(err).__name__.lower():
+                break  # a second Gemini model would most likely be just as slow
     raise ModelError(f"Gemini failed: {str(last)[:200]}")
 
 
@@ -140,12 +142,25 @@ def ask_groq(system: str, prompt: str) -> tuple[dict, str]:
     raise ModelError("Groq is rate limiting")
 
 
+# When a provider fails (no key, quota used up, timeout) it is skipped for a few minutes, so every
+# question does not wait for the same failure again.
+_down_until: dict[str, float] = {}
+SKIP_SECONDS = 600
+
+
 def ask(system: str, prompt: str) -> tuple[dict, str]:
     """Gemini, then Groq. Returns (parsed JSON, model name)."""
     errors = []
-    for fn in (ask_gemini, ask_groq):
+    providers = [("gemini", ask_gemini), ("groq", ask_groq)]
+    live = [p for p in providers if _down_until.get(p[0], 0) < time.time()] or providers
+    for name, fn in live:
+        start = time.time()
         try:
-            return fn(system, prompt)
+            out = fn(system, prompt)
+            print(f"[llm] {name} ok in {time.time() - start:.1f}s", flush=True)
+            return out
         except ModelError as err:
+            print(f"[llm] {name} failed in {time.time() - start:.1f}s: {err}", flush=True)
+            _down_until[name] = time.time() + SKIP_SECONDS
             errors.append(str(err))
     raise ModelError("No language model is available right now. " + " | ".join(errors))

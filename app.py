@@ -91,6 +91,7 @@ with left:
     if picked and st.session_state.get("last_example") != picked:
         st.session_state.last_example = picked
         st.session_state.question = EXAMPLES[picked]
+        st.session_state.pop("result", None)  # the old answer belongs to the old question
     with st.form("ask"):
         question = st.text_area(
             "Your question",
