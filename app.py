@@ -92,11 +92,14 @@ with left:
     if "question" not in st.session_state:
         st.session_state.question = ""
     st.caption("Try an example")
-    picked = st.pills("Examples", list(EXAMPLES), label_visibility="collapsed", key="example")
-    if picked and st.session_state.get("last_example") != picked:
-        st.session_state.last_example = picked
-        st.session_state.question = EXAMPLES[picked]
-        st.session_state.pop("result", None)  # the old answer belongs to the old question
+
+    def use_example():
+        picked = st.session_state.get("example")
+        if picked:
+            st.session_state.question = EXAMPLES[picked]
+            st.session_state.pop("result", None)  # the old answer belongs to the old question
+
+    st.pills("Examples", list(EXAMPLES), label_visibility="collapsed", key="example", on_change=use_example)
     with st.form("ask"):
         question = st.text_area(
             "Your question",
