@@ -135,7 +135,7 @@ with left:
             cites = '<ul class="cite-list">' + "".join(
                 f"<li>{html.escape(str(c['law']))} {c['year']}, s. {html.escape(str(c['section']))}</li>" for c in result.citations
             ) + "</ul>"
-        meta = f'<div class="meta">Answered by {html.escape(result.model)} from the sections on the right.</div>' if result.model and result.status == "answered" else ""
+        meta = f'<div class="meta">Answered by {html.escape(result.model)} from the law text shown with it.</div>' if result.model and result.status == "answered" else ""
         st.subheader(title)
         st.markdown(f'<div class="answer {cls}">{body}{cites}{meta}</div>', unsafe_allow_html=True)
 
