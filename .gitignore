@@ -1,0 +1,8 @@
+# Search model files are large; the app downloads them from Hugging Face on first start.
+models/
+# Keys never go in the repository.
+.streamlit/secrets.toml
+.env
+__pycache__/
+*.pyc
+.venv/
