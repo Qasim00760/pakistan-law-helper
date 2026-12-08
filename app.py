@@ -23,7 +23,7 @@ st.set_page_config(page_title="Pakistan Law Helper", page_icon="⚖️", layout=
 st.markdown(
     """
 <style>
-@import url('https://fonts.googleapis.com/css2?family=Libre+Caslon+Text:wght@400;700&family=IBM+Plex+Sans:wght@400;500;600&display=swap');
+@import url('https://fonts.googleapis.com/css2?family=Libre+Caslon+Text:wght@400;700&family=IBM+Plex+Sans:wght@400;500;600&family=Noto+Nastaliq+Urdu:wght@400;600&display=swap');
 html, body, [class*="css"], .stMarkdown, .stTextArea textarea, .stSelectbox { font-family: 'IBM Plex Sans', sans-serif; }
 h1, h2, h3, .law-title { font-family: 'Libre Caslon Text', serif !important; color: #0f3d2e; }
 [data-testid="stMainBlockContainer"] { padding-top: 1.6rem; max-width: 1180px; }
@@ -38,6 +38,9 @@ h1, h2, h3, .law-title { font-family: 'Libre Caslon Text', serif !important; col
                 padding: 3px 10px; margin: 0 6px 6px 0; font-size: 0.83rem; font-weight: 500; }
 .meta { color: #5d6b64; font-size: 0.8rem; margin-top: 10px; }
 .sec-head { font-weight: 600; color: #0f3d2e; }
+.answer.urdu { font-family: 'Noto Nastaliq Urdu', serif; line-height: 2.3; font-size: 1.05rem; }
+/* example buttons wrap onto a second line on narrow screens instead of running off the edge */
+[data-testid="stButtonGroup"], [data-testid="stButtonGroup"] > div { flex-wrap: wrap !important; overflow: visible !important; }
 </style>
 """,
     unsafe_allow_html=True,
@@ -64,14 +67,9 @@ st.markdown(
     unsafe_allow_html=True,
 )
 
+province_key = "Federal" if st.session_state.get("province_choice") == "Federal laws only" else "Punjab"
+
 with st.sidebar:
-    st.header("Settings")
-    province = st.selectbox(
-        "Province",
-        ["Punjab", "Federal laws only"],
-        help="Federal laws apply everywhere. Punjab also includes Punjab's own laws. Laws of different provinces are never mixed in one answer.",
-    )
-    province_key = "Federal" if province == "Federal laws only" else province
     st.subheader("Laws in this app")
     for law in LAWS:
         if province_key == "Federal" and law["province"] != "Federal":
@@ -84,6 +82,13 @@ search = get_search()  # load the search model and index before the first questi
 left, right = st.columns([3, 2], gap="large")
 
 with left:
+    pcol, _ = st.columns([2, 3])
+    province = pcol.selectbox(
+        "Province",
+        ["Punjab", "Federal laws only"],
+        key="province_choice",
+        help="Federal laws apply everywhere. Punjab also includes Punjab's own laws. Laws of different provinces are never mixed in one answer.",
+    )
     if "question" not in st.session_state:
         st.session_state.question = ""
     st.caption("Try an example")
@@ -104,7 +109,7 @@ with left:
     result = None
     if asked and len(question.strip()) >= 5:
         with st.spinner("Searching the laws and checking the answer..."):
-            result = answer_question(question, search, province_key)
+            result = answer_question(question, search, "Federal" if province == "Federal laws only" else "Punjab")
         st.session_state.result = result
     elif asked:
         st.warning("Please type a question of at least a few words.")
@@ -120,6 +125,9 @@ with left:
             "error": "Something went wrong",
         }[result.status]
         body = html.escape(result.answer).replace("\n", "<br>")
+        if getattr(result, "language", "English") == "Urdu":
+            cls += " urdu"
+            body = f'<div dir="rtl">{body}</div>'
         cites = ""
         if result.citations:
             cites = '<ul class="cite-list">' + "".join(
@@ -130,17 +138,32 @@ with left:
         st.markdown(f'<div class="answer {cls}">{body}{cites}{meta}</div>', unsafe_allow_html=True)
 
 with right:
-    st.subheader("Law text used")
     result = st.session_state.get("result")
+
+    def show(hit, expanded):
+        s = hit.section
+        with st.expander(f"{s['law']} {s['year']}, section {s['section']}: {s['heading']}", expanded=expanded):
+            st.markdown(f"<span class='sec-head'>{html.escape(s['heading'])}</span>", unsafe_allow_html=True)
+            st.write(s["text"])
+            st.caption(f"{s['province']} · [source]({s['source']})")
+
     if not result or not result.hits:
-        st.caption("The exact words of the sections the search finds will show here.")
-    else:
+        st.subheader("Law text used")
+        st.caption("The exact words of the sections the answer is based on will show here.")
+    elif result.status == "answered":
         cited = {(str(c["law"]).lower(), str(c["section"]).replace("-", "").upper()) for c in (result.citations or [])}
+        is_cited = lambda h: (h.section["law"].lower(), h.section["section"].replace("-", "").upper()) in cited
+        used = [h for h in result.hits if is_cited(h)]
+        other = [h for h in result.hits if not is_cited(h)]
+        st.subheader("Law text used")
+        for h in used:
+            show(h, expanded=True)
+        if other:
+            st.markdown("**Other sections found, not used in the answer**")
+            for h in other:
+                show(h, expanded=False)
+    else:
+        st.subheader("Closest sections found")
+        st.caption("None of these answer the question. They are shown so you can see what the search looked at.")
         for h in result.hits:
-            s = h.section
-            is_cited = (s["law"].lower(), s["section"].replace("-", "").upper()) in cited
-            label = f"{'✓ ' if is_cited else ''}{s['law']} {s['year']}, section {s['section']}: {s['heading']}"
-            with st.expander(label, expanded=is_cited):
-                st.markdown(f"<span class='sec-head'>{html.escape(s['heading'])}</span>", unsafe_allow_html=True)
-                st.write(s["text"])
-                st.caption(f"{s['province']} · [source]({s['source']})")
+            show(h, expanded=False)
