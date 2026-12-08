@@ -18,7 +18,11 @@ has do not cover the question, it says so.
   If one does not match, the answer is not shown.
 - Requests for help breaking the law or making fake documents are refused politely. Questions *about*
   such offences ("what is the punishment for forgery?") are answered normally.
-- The real section text is shown beside the answer, and the disclaimer is always on screen.
+- The answer is written in the language of the question: English, Urdu script or Roman Urdu. Citations
+  stay in English so they can be checked.
+- The sections the answer used are shown beside it; other sections the search found are listed
+  separately and closed, and when the laws do not cover a question they are labelled "Closest sections
+  found". The disclaimer is always on screen.
 
 ## Run it
 
