@@ -54,7 +54,7 @@ EXAMPLES = {
     "Theft": "What is the punishment for theft?",
     "Second marriage": "Can a husband marry again without his first wife's permission?",
     "Late salary": "My employer is late in paying my salary",
-    "Kiraydar (Roman Urdu)": "kiraydar ko ghar se kab nikala ja sakta hai",
+    "Kiraydar": "kiraydar ko ghar se kab nikala ja sakta hai",
 }
 
 st.title("Pakistan Law Helper")
@@ -79,6 +79,8 @@ with st.sidebar:
         st.markdown(f"- [{law['name']} {law['year']}]({law['source']}) · {law['province']}")
     st.caption("Text taken from the Punjab Code, Government of the Punjab (punjabcode.punjab.gov.pk).")
 
+search = get_search()  # load the search model and index before the first question, not during it
+
 left, right = st.columns([3, 2], gap="large")
 
 with left:
@@ -101,7 +103,7 @@ with left:
     result = None
     if asked and len(question.strip()) >= 5:
         with st.spinner("Searching the laws and checking the answer..."):
-            result = answer_question(question, get_search(), province_key)
+            result = answer_question(question, search, province_key)
         st.session_state.result = result
     elif asked:
         st.warning("Please type a question of at least a few words.")

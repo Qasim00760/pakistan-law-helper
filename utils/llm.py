@@ -76,7 +76,7 @@ def _gemini_candidates(client) -> list[str]:
         ranked = _rank_flash(names)
     except Exception:
         ranked = []
-    return ranked[:3] or ["gemini-flash-latest", "gemini-2.5-flash"]
+    return ranked[:2] or ["gemini-flash-latest", "gemini-2.5-flash"]
 
 
 def ask_gemini(system: str, prompt: str) -> tuple[dict, str]:
@@ -87,7 +87,8 @@ def ask_gemini(system: str, prompt: str) -> tuple[dict, str]:
     from google import genai
     from google.genai import types
 
-    client = genai.Client(api_key=key)
+    # Without a timeout a slow or overloaded Gemini call can hang the page; after 40 s we move on to Groq.
+    client = genai.Client(api_key=key, http_options=types.HttpOptions(timeout=40_000))
     last = None
     for model in _gemini_candidates(client):
         try:
@@ -128,10 +129,10 @@ def ask_groq(system: str, prompt: str) -> tuple[dict, str]:
             "https://api.groq.com/openai/v1/chat/completions",
             headers={"Authorization": f"Bearer {key}"},
             json=body,
-            timeout=90,
+            timeout=60,
         )
         if r.status_code == 429 and attempt == 0:
-            time.sleep(float(r.headers.get("retry-after", 5)))
+            time.sleep(min(float(r.headers.get("retry-after", 5)), 10))
             continue
         if not r.ok:
             raise ModelError(f"Groq {r.status_code}: {r.text[:200]}")
