@@ -38,7 +38,7 @@ h1, h2, h3, .law-title { font-family: 'Libre Caslon Text', serif !important; col
                 padding: 3px 10px; margin: 0 6px 6px 0; font-size: 0.83rem; font-weight: 500; }
 .meta { color: #5d6b64; font-size: 0.8rem; margin-top: 10px; }
 .sec-head { font-weight: 600; color: #0f3d2e; }
-.answer.urdu { font-family: 'Noto Nastaliq Urdu', serif; line-height: 2.3; font-size: 1.05rem; }
+.answer .urdu-text { font-family: 'Noto Nastaliq Urdu', serif; line-height: 2.3; font-size: 1.05rem; }
 /* example buttons wrap onto a second line on narrow screens instead of running off the edge */
 [data-testid="stButtonGroup"], [data-testid="stButtonGroup"] > div { flex-wrap: wrap !important; overflow: visible !important; }
 </style>
@@ -129,8 +129,7 @@ with left:
         }[result.status]
         body = html.escape(result.answer).replace("\n", "<br>")
         if getattr(result, "language", "English") == "Urdu":
-            cls += " urdu"
-            body = f'<div dir="rtl">{body}</div>'
+            body = f'<div dir="rtl" class="urdu-text">{body}</div>'
         cites = ""
         if result.citations:
             cites = '<ul class="cite-list">' + "".join(

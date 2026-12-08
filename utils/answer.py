@@ -48,6 +48,8 @@ ROMAN_URDU_WORDS = {
     "hai", "hain", "ka", "ki", "ke", "ko", "kya", "kia", "kaise", "kese", "kab", "kyun", "mera", "meri", "mere",
     "mujhe", "mujy", "nahi", "nahin", "se", "mein", "main", "agar", "aur", "ya", "wala", "kar", "karna",
     "sakta", "sakti", "sakte", "raha", "rahi", "diya", "liya", "ghar", "saza", "qanoon", "kiraydar", "malik",
+    "jaali", "jali", "banaye", "banayen", "banana", "chahiye", "karun", "karein", "wapas", "paise", "tankhwah",
+    "shadi", "biwi", "shohar", "talaq", "kiraya", "makaan", "dukan", "kaisay", "kahan", "kitni", "kitna",
 }
 
 
