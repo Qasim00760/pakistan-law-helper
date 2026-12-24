@@ -23,3 +23,4 @@ jobs:
         run: python -m tests.run_eval
       - name: 40 holdout questions
         run: python -m tests.run_eval --holdout
+      - run: python dump_vectors.py
