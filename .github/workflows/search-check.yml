@@ -28,3 +28,7 @@ jobs:
         run: python -m tests.run_eval --holdout
       - if: always()
         run: python dump_vectors.py
+      - if: always()
+        run: |
+          git fetch -q --depth 1 origin main && git show FETCH_HEAD:utils/search.py > utils/search.py
+          python -m tests.run_eval --holdout | sed 's/^/OLD /'

@@ -27,6 +27,7 @@ import snowballstemmer
 ROOT = Path(__file__).resolve().parent.parent
 SECTIONS = ROOT / "data" / "sections.jsonl"
 INDEX_DIR = ROOT / "data" / "index"
+PLAIN_QUESTIONS = ROOT / "data" / "plain_questions.json"
 MODEL_DIR = ROOT / "models" / "multilingual-e5-small"
 HF_REPO = "Xenova/multilingual-e5-small"
 MODEL_FILES = {"tokenizer.json": "tokenizer.json", "model.onnx": "onnx/model_quantized.onnx"}
