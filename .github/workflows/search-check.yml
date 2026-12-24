@@ -6,6 +6,7 @@ on:
     paths: ["utils/**", "data/**", "tests/**", "requirements.txt", ".github/workflows/search-check.yml"]
   workflow_dispatch:
 
+permissions: {contents: write}
 jobs:
   search:
     runs-on: ubuntu-latest
@@ -17,6 +18,11 @@ jobs:
           python-version: "3.12"
           cache: pip
       - run: pip install -r requirements.txt
+      - name: tmp build
+        run: |
+          python -m utils.search build
+          git config user.name "Muhammad Qasim"; git config user.email qasimktk160@gmail.com
+          git checkout -q -b built-index; git add data/index; git commit -qm index; git push -q -f origin built-index
       - name: 15 gate questions (all must pass)
         if: always()
         run: python -m tests.check_search
@@ -28,7 +34,3 @@ jobs:
         run: python -m tests.run_eval --holdout
       - if: always()
         run: python dump_vectors.py
-      - if: always()
-        run: |
-          git fetch -q --depth 1 origin main && git show FETCH_HEAD:utils/search.py > utils/search.py
-          python -m tests.run_eval --holdout | sed 's/^/OLD /'

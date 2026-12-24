@@ -212,7 +212,8 @@ def build_index():
         faiss.write_index(index, str(INDEX_DIR / f"{name}.faiss"))
     plain = json.loads(PLAIN_QUESTIONS.read_text(encoding="utf-8"))
     pairs = [(i, q) for i, s in enumerate(sections) for q in plain.get(s["id"], [])]
-    index = faiss.IndexFlatIP(vecs.shape[1])
+    # Half precision: 4 vectors per section would otherwise be a 7 MB file
+    index = faiss.IndexScalarQuantizer(vecs.shape[1], faiss.ScalarQuantizer.QT_fp16, faiss.METRIC_INNER_PRODUCT)
     index.add(emb.encode([f"passage: {q}" for _, q in pairs]))
     faiss.write_index(index, str(INDEX_DIR / "questions.faiss"))
     (INDEX_DIR / "question_sections.json").write_text(json.dumps([i for i, _ in pairs]), encoding="utf-8")
@@ -326,7 +327,8 @@ class LawSearch:
         title_rank = [i for i in np.argsort(-hs, kind="stable") if ok[i] and hs[i] > 0]
 
         fused: dict[int, float] = {}
-        for ranking, weight in ((vec_rank, 1), (head_rank, 1), (word_rank, 1), (title_rank, TITLE_WEIGHT)):
+        for ranking, weight in ((vec_rank, 1), (head_rank, 1), (word_rank, 1), (title_rank, TITLE_WEIGHT),
+                                (plain_rank, 1), (plain_word_rank, 1)):
             for rank, i in enumerate(ranking[:100]):
                 fused[i] = fused.get(i, 0) + weight / (RRF_K + rank + 1)
 
