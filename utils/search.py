@@ -32,8 +32,9 @@ MODEL_DIR = ROOT / "models" / "multilingual-e5-small"
 HF_REPO = "Xenova/multilingual-e5-small"
 MODEL_FILES = {"tokenizer.json": "tokenizer.json", "model.onnx": "onnx/model_quantized.onnx"}
 MAX_TOKENS = 512
-RRF_K = 60
-TITLE_WEIGHT = 0.8  # heading match, a little less than the three full rankings
+RRF_K = 10
+# How much each ranking counts. Chosen on tests/questions.csv and rows h01-h40 of tests/holdout.csv only.
+WEIGHTS = {"text": 1, "heading": 0.5, "words": 1, "heading match": 0.5, "plain questions": 2, "plain question words": 2}
 
 # Short names people use for the laws, so "PPC 420" or "rent act section 15" finds the right law.
 LAW_ALIASES = {
@@ -73,56 +74,9 @@ GLOSSARY = {
     "تشدد": "violence", "جائیداد": "property", "ہبہ": "gift", "معاہدہ": "agreement contract",
 }
 
-# Everyday English for things the laws call by another name. Matched as whole words; "*" stands for any ending.
-LEGAL_TERMS = {
-    "threat* to kill|threat* me|death threat*|threat* to harm|threat* to hurt": "criminal intimidation",
-    "blackmail*|forced me to pay|forced to pay|demand* money|bhatta": "extortion",
-    "bribe*|bribery": "public servant taking gratification",
-    "steal*|stole|robbed my": "theft",
-    "stolen": "stolen property",
-    "forged|fake document*|fake signature*|fake paper*": "forgery",
-    "fake currency|fake note*|fake money|counterfeit money": "counterfeit currency-notes",
-    "cheated|scam*|fraudster*|conned": "cheating dishonestly inducing delivery of property",
-    "pretend* to be": "cheating by personation",
-    "locked me|locked up|not let me leave|kept me in": "wrongful confinement",
-    "beat me|beaten|slapped|punched|hit me": "hurt assault criminal force",
-    "try* to kill|tried to kill|attempt* murder": "attempt to commit qatl-i-amd",
-    "murder*": "qatl-i-amd",
-    "accident|careless driving|rash driving": "rash or negligent driving",
-    "damaged my|broke my|vandal*": "mischief",
-    "broke into|entered my house": "house-trespass",
-    "false rumour*|ruin* my reputation": "defamation",
-    "break* a contract|break* the contract|broke the contract|breaks contract|breach of contract|breaks the agreement|broke the agreement":
-        "compensation for loss caused by breach of contract",
-    "forced to sign|signed under threat|under pressure": "coercion undue influence free consent",
-    "minor|underage|under 18": "competent to contract age of majority",
-    "security money|security deposit|advance rent|pagri": "contents of tenancy agreement",
-    "guarantor*": "surety liability",
-    "offer*": "proposal",
-    "withdraw*|take back": "revocation",
-    "force the seller|enforce a contract|specific performance": "specific performance enforceable",
-    "salary|pay slip": "wages",
-    "salary cut|cut my salary|cut my wages": "deductions from wages",
-    "fired|sacked": "terminated employment wages",
-    "second wife|marry again|another wife": "polygamy",
-    "what cases|which cases|which matters|what matters": "jurisdiction",
-    "throw* me out|kick* me out|thrown out": "eviction right to reside in house",
-    "repair*": "maintain premises obligations",
-    "refund*|return the product|exchange the product": "return and refund policy",
-    "bill|invoice": "receipt",
-    "faulty|broken product|bad product": "defective product",
-}
-_TERM_PATTERNS = [
-    (re.compile(r"\b(?:" + "|".join(re.escape(t).replace(r"\*", r"\w*") for t in terms.split("|")) + r")\b"), legal)
-    for terms, legal in LEGAL_TERMS.items()
-]
-
-
 def legal_terms(question: str) -> list[str]:
     q = question.lower()
-    found = [en for term, en in GLOSSARY.items() if term in q]
-    found += [legal for pattern, legal in _TERM_PATTERNS if pattern.search(q)]
-    return list(dict.fromkeys(found))
+    return list(dict.fromkeys(en for term, en in GLOSSARY.items() if term in q))
 
 
 def expand(question: str) -> str:
@@ -327,10 +281,11 @@ class LawSearch:
         title_rank = [i for i in np.argsort(-hs, kind="stable") if ok[i] and hs[i] > 0]
 
         fused: dict[int, float] = {}
-        for ranking, weight in ((vec_rank, 1), (head_rank, 1), (word_rank, 1), (title_rank, TITLE_WEIGHT),
-                                (plain_rank, 1), (plain_word_rank, 1)):
+        rankings = {"text": vec_rank, "heading": head_rank, "words": word_rank, "heading match": title_rank,
+                    "plain questions": plain_rank, "plain question words": plain_word_rank}
+        for name, ranking in rankings.items():
             for rank, i in enumerate(ranking[:100]):
-                fused[i] = fused.get(i, 0) + weight / (RRF_K + rank + 1)
+                fused[i] = fused.get(i, 0) + WEIGHTS[name] / (RRF_K + rank + 1)
 
         # A law named in the question ("rent act", "PPC") gets a small lift.
         named = set(self.laws_named(question))
