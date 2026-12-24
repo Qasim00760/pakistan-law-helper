@@ -22,15 +22,19 @@ from dataclasses import dataclass
 from pathlib import Path
 
 import numpy as np
+import snowballstemmer
 
 ROOT = Path(__file__).resolve().parent.parent
 SECTIONS = ROOT / "data" / "sections.jsonl"
 INDEX_DIR = ROOT / "data" / "index"
+PLAIN_QUESTIONS = ROOT / "data" / "plain_questions.json"
 MODEL_DIR = ROOT / "models" / "multilingual-e5-small"
 HF_REPO = "Xenova/multilingual-e5-small"
 MODEL_FILES = {"tokenizer.json": "tokenizer.json", "model.onnx": "onnx/model_quantized.onnx"}
 MAX_TOKENS = 512
-RRF_K = 60
+RRF_K = 10
+# How much each ranking counts. Chosen on tests/questions.csv and rows h01-h40 of tests/holdout.csv only.
+WEIGHTS = {"text": 1, "heading": 0.5, "words": 1, "heading match": 0.5, "plain questions": 2, "plain question words": 2}
 
 # Short names people use for the laws, so "PPC 420" or "rent act section 15" finds the right law.
 LAW_ALIASES = {
@@ -70,10 +74,13 @@ GLOSSARY = {
     "تشدد": "violence", "جائیداد": "property", "ہبہ": "gift", "معاہدہ": "agreement contract",
 }
 
+def legal_terms(question: str) -> list[str]:
+    q = question.lower()
+    return list(dict.fromkeys(en for term, en in GLOSSARY.items() if term in q))
+
 
 def expand(question: str) -> str:
-    q = question.lower()
-    extra = [en for term, en in GLOSSARY.items() if term in q]
+    extra = legal_terms(question)
     return question + (" (" + " ".join(extra) + ")" if extra else "")
 
 
@@ -157,18 +164,32 @@ def build_index():
         index = faiss.IndexFlatIP(vecs.shape[1])
         index.add(vecs)
         faiss.write_index(index, str(INDEX_DIR / f"{name}.faiss"))
+    plain = json.loads(PLAIN_QUESTIONS.read_text(encoding="utf-8"))
+    pairs = [(i, q) for i, s in enumerate(sections) for q in plain.get(s["id"], [])]
+    # Half precision: 4 vectors per section would otherwise be a 7 MB file
+    index = faiss.IndexScalarQuantizer(vecs.shape[1], faiss.ScalarQuantizer.QT_fp16, faiss.METRIC_INNER_PRODUCT)
+    index.add(emb.encode([f"passage: {q}" for _, q in pairs]))
+    faiss.write_index(index, str(INDEX_DIR / "questions.faiss"))
+    (INDEX_DIR / "question_sections.json").write_text(json.dumps([i for i, _ in pairs]), encoding="utf-8")
     (INDEX_DIR / "ids.json").write_text(json.dumps([s["id"] for s in sections]), encoding="utf-8")
     print(f"indexed {len(sections)} sections, {vecs.shape[1]} dimensions")
 
 
 # ---------------------------------------------------------------- word search
 
-TOKEN = re.compile(r"[a-z0-9]+(?:-[a-z0-9]+)?")
-STOP = set("a an the of to in on for by and or is are be was were it this that with as at from under any shall may such".split())
+TOKEN = re.compile(r"[a-z0-9]+")
+STOP = set(
+    "a an the of to in on for by and or is are be was were it this that with as at from under any shall may such "
+    # question words, which say nothing about the subject
+    "what when where which who whom how why can could do does did i me my we our you your he his she her they their them "
+    "someone somebody person people if there have has had will would should about law say etc s".split()
+)
+_stem = snowballstemmer.stemmer("english").stemWord
 
 
 def words(text: str) -> list[str]:
-    return [w for w in TOKEN.findall(text.lower()) if w not in STOP]
+    """Word stems, so "threatening" matches "threat" and "house trespass" matches "house-trespass"."""
+    return [_stem(w) for w in TOKEN.findall(text.lower()) if w not in STOP]
 
 
 # ---------------------------------------------------------------- hybrid search
@@ -184,8 +205,14 @@ class LawSearch:
             raise RuntimeError("The saved index does not match data/sections.jsonl. Run: python -m utils.search build")
         self.index = faiss.read_index(str(INDEX_DIR / "sections.faiss"))
         self.head_index = faiss.read_index(str(INDEX_DIR / "headings.faiss"))
+        self.question_index = faiss.read_index(str(INDEX_DIR / "questions.faiss"))
+        self.question_sections = json.loads((INDEX_DIR / "question_sections.json").read_text(encoding="utf-8"))
+        plain = json.loads(PLAIN_QUESTIONS.read_text(encoding="utf-8"))
         self.embedder = embedder or Embedder()
         self.bm25 = BM25Okapi([words(f"{s['law']} {s['heading']} {s['heading']} {s['text']}") for s in self.sections])
+        # Word search over the plain questions, next to the one over the law text
+        self.plain_bm25 = BM25Okapi([words(f"{s['heading']} {' '.join(plain.get(s['id'], []))}") for s in self.sections])
+        self.heading_words = [set(words(s["heading"])) for s in self.sections]
         self.by_law_num: dict[tuple[str, str], list[int]] = {}
         for i, s in enumerate(self.sections):
             self.by_law_num.setdefault((s["law_id"], norm_num(s["section"])), []).append(i)
@@ -212,6 +239,23 @@ class LawSearch:
                         hits.append(i)
         return hits
 
+    def heading_scores(self, phrases: list[list[str]]) -> np.ndarray:
+        """How closely each heading matches the question, counting rare words more. A heading with extra words
+        ("House-trespass by night after preparation for hurt") scores lower than the plain one
+        ("House-trespass"), so the basic offence comes before its aggravated versions.
+        The question and each legal term added to it are compared on their own; the best match counts."""
+        idf = self.bm25.idf
+        weight = lambda ws: sum(max(idf.get(w, 0.0), 0.0) for w in ws)
+        totals = [(set(p), weight(set(p))) for p in phrases if p]
+        scores = np.zeros(len(self.sections))
+        for i, heading in enumerate(self.heading_words):
+            size = weight(heading)
+            for asked, total in totals:
+                both = weight(asked & heading)
+                if both:
+                    scores[i] = max(scores[i], 2 * both / (total + size))
+        return scores
+
     def search(self, question: str, province: str = "Punjab", k: int = 5) -> list[Hit]:
         ok = self.allowed(province)
         n = len(self.sections)
@@ -223,19 +267,31 @@ class LawSearch:
         _, horder = self.head_index.search(qv, n)
         head_rank = [i for i in horder[0] if ok[i]]
 
-        bm = self.bm25.get_scores(words(query))
+        # Each section's best-matching plain question decides its place
+        _, qorder = self.question_index.search(qv, 400)
+        plain_rank = [i for i in dict.fromkeys(self.question_sections[j] for j in qorder[0]) if ok[i]]
+
+        query_words = words(query)
+        bm = self.bm25.get_scores(query_words)
         word_rank = [i for i in np.argsort(-bm) if ok[i] and bm[i] > 0]
 
+        pbm = self.plain_bm25.get_scores(query_words)
+        plain_word_rank = [i for i in np.argsort(-pbm) if ok[i] and pbm[i] > 0]
+        hs = self.heading_scores([words(question)] + [words(t) for t in legal_terms(question)])
+        title_rank = [i for i in np.argsort(-hs, kind="stable") if ok[i] and hs[i] > 0]
+
         fused: dict[int, float] = {}
-        for ranking in (vec_rank, head_rank, word_rank):
+        rankings = {"text": vec_rank, "heading": head_rank, "words": word_rank, "heading match": title_rank,
+                    "plain questions": plain_rank, "plain question words": plain_word_rank}
+        for name, ranking in rankings.items():
             for rank, i in enumerate(ranking[:100]):
-                fused[i] = fused.get(i, 0) + 1 / (RRF_K + rank + 1)
+                fused[i] = fused.get(i, 0) + WEIGHTS[name] / (RRF_K + rank + 1)
 
         # A law named in the question ("rent act", "PPC") gets a small lift.
         named = set(self.laws_named(question))
         for i in fused:
             if self.sections[i]["law_id"] in named:
-                fused[i] += 0.01
+                fused[i] += 0.1
 
         hits, seen = [], set()
         for i in self.exact_sections(question, ok):

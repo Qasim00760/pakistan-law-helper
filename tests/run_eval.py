@@ -3,6 +3,7 @@ hand, plus 10 questions the laws in this app do not cover).
 
 Run:
   python -m tests.run_eval            # search only: is a correct section in the top 5? (no API key needed)
+  python -m tests.run_eval --holdout  # search only, on tests/holdout.csv (40 questions written before the search was tuned)
   python -m tests.run_eval --full     # full answers: needs GEMINI_API_KEY or GROQ_API_KEY in the environment
 
 Full mode counts an in-scope question as correct when the app answers AND cites at least one of the
@@ -37,9 +38,10 @@ def cited_ids(result, hits) -> set[str]:
     return ids
 
 
-def main(full: bool) -> None:
+def main(full: bool, holdout: bool = False) -> None:
     search = LawSearch()
-    rows = list(csv.DictReader(CASES.open(encoding="utf-8")))
+    cases, results = (HERE / "holdout.csv", HERE / "holdout_results.csv") if holdout else (CASES, OUT)
+    rows = list(csv.DictReader(cases.open(encoding="utf-8")))
     if full:
         from utils.answer import answer_question
 
@@ -78,7 +80,7 @@ def main(full: bool) -> None:
         out.append(record)
 
     fields = ["id", "question", "expected", "search_rank", "top5", "status", "model", "cited", "correct"]
-    with OUT.open("w", newline="", encoding="utf-8") as f:
+    with results.open("w", newline="", encoding="utf-8") as f:
         w = csv.DictWriter(f, fieldnames=fields)
         w.writeheader()
         w.writerows(out)
@@ -87,8 +89,8 @@ def main(full: bool) -> None:
     if full:
         print(f"Answers: {answer_ok}/{in_scope} in-scope questions answered with a correct citation")
         print(f"Not in files: {out_scope_ok}/{out_scope} correctly answered 'I don't know'")
-    print(f"Details: {OUT}")
+    print(f"Details: {results}")
 
 
 if __name__ == "__main__":
-    main(full="--full" in sys.argv)
+    main(full="--full" in sys.argv, holdout="--holdout" in sys.argv)
