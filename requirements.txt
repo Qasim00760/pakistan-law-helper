@@ -8,3 +8,4 @@ rank-bm25>=0.2.2
 numpy>=1.26
 google-genai>=1.20
 requests>=2.31
+snowballstemmer>=2.2

@@ -22,6 +22,7 @@ from dataclasses import dataclass
 from pathlib import Path
 
 import numpy as np
+import snowballstemmer
 
 ROOT = Path(__file__).resolve().parent.parent
 SECTIONS = ROOT / "data" / "sections.jsonl"
@@ -70,10 +71,59 @@ GLOSSARY = {
     "تشدد": "violence", "جائیداد": "property", "ہبہ": "gift", "معاہدہ": "agreement contract",
 }
 
+# Everyday English for things the laws call by another name. Matched as whole words; "*" stands for any ending.
+LEGAL_TERMS = {
+    "threat* to kill|threat* me|death threat*|threat* to harm|threat* to hurt": "criminal intimidation",
+    "blackmail*|forced me to pay|forced to pay|demand* money|bhatta": "extortion",
+    "bribe*|bribery": "public servant taking gratification",
+    "steal*|stole|robbed my": "theft",
+    "stolen": "stolen property",
+    "forged|fake document*|fake signature*|fake paper*": "forgery",
+    "fake currency|fake note*|fake money|counterfeit money": "counterfeit currency-notes",
+    "cheated|scam*|fraudster*|conned": "cheating dishonestly inducing delivery of property",
+    "pretend* to be": "cheating by personation",
+    "locked me|locked up|not let me leave|kept me in": "wrongful confinement",
+    "beat me|beaten|slapped|punched|hit me": "hurt assault criminal force",
+    "try* to kill|tried to kill|attempt* murder": "attempt to commit qatl-i-amd",
+    "murder*": "qatl-i-amd",
+    "accident|careless driving|rash driving": "rash or negligent driving",
+    "damaged my|broke my|vandal*": "mischief",
+    "broke into|entered my house": "house-trespass",
+    "false rumour*|ruin* my reputation": "defamation",
+    "break* a contract|break* the contract|broke the contract|breaks contract|breach of contract|breaks the agreement|broke the agreement":
+        "compensation for loss caused by breach of contract",
+    "forced to sign|signed under threat|under pressure": "coercion undue influence free consent",
+    "minor|underage|under 18": "competent to contract age of majority",
+    "guarantor*": "surety liability",
+    "offer*": "proposal",
+    "withdraw*|take back": "revocation",
+    "force the seller|enforce a contract|specific performance": "specific performance enforceable",
+    "salary|pay slip": "wages",
+    "salary cut|cut my salary|cut my wages": "deductions from wages",
+    "fired|sacked": "terminated employment wages",
+    "second wife|marry again|another wife": "polygamy",
+    "what cases|which cases|which matters|what matters": "jurisdiction",
+    "throw* me out|kick* me out|thrown out": "eviction right to reside in house",
+    "repair*": "maintain premises obligations",
+    "refund*|return the product|exchange the product": "return and refund policy",
+    "bill|invoice": "receipt",
+    "faulty|broken product|bad product": "defective product",
+}
+_TERM_PATTERNS = [
+    (re.compile(r"\b(?:" + "|".join(re.escape(t).replace(r"\*", r"\w*") for t in terms.split("|")) + r")\b"), legal)
+    for terms, legal in LEGAL_TERMS.items()
+]
+
+
+def legal_terms(question: str) -> list[str]:
+    q = question.lower()
+    found = [en for term, en in GLOSSARY.items() if term in q]
+    found += [legal for pattern, legal in _TERM_PATTERNS if pattern.search(q)]
+    return list(dict.fromkeys(found))
+
 
 def expand(question: str) -> str:
-    q = question.lower()
-    extra = [en for term, en in GLOSSARY.items() if term in q]
+    extra = legal_terms(question)
     return question + (" (" + " ".join(extra) + ")" if extra else "")
 
 
@@ -163,12 +213,19 @@ def build_index():
 
 # ---------------------------------------------------------------- word search
 
-TOKEN = re.compile(r"[a-z0-9]+(?:-[a-z0-9]+)?")
-STOP = set("a an the of to in on for by and or is are be was were it this that with as at from under any shall may such".split())
+TOKEN = re.compile(r"[a-z0-9]+")
+STOP = set(
+    "a an the of to in on for by and or is are be was were it this that with as at from under any shall may such "
+    # question words, which say nothing about the subject
+    "what when where which who whom how why can could do does did i me my we our you your he his she her they their them "
+    "someone somebody person people if there have has had will would should about law say etc s".split()
+)
+_stem = snowballstemmer.stemmer("english").stemWord
 
 
 def words(text: str) -> list[str]:
-    return [w for w in TOKEN.findall(text.lower()) if w not in STOP]
+    """Word stems, so "threatening" matches "threat" and "house trespass" matches "house-trespass"."""
+    return [_stem(w) for w in TOKEN.findall(text.lower()) if w not in STOP]
 
 
 # ---------------------------------------------------------------- hybrid search
@@ -186,6 +243,7 @@ class LawSearch:
         self.head_index = faiss.read_index(str(INDEX_DIR / "headings.faiss"))
         self.embedder = embedder or Embedder()
         self.bm25 = BM25Okapi([words(f"{s['law']} {s['heading']} {s['heading']} {s['text']}") for s in self.sections])
+        self.heading_words = [set(words(s["heading"])) for s in self.sections]
         self.by_law_num: dict[tuple[str, str], list[int]] = {}
         for i, s in enumerate(self.sections):
             self.by_law_num.setdefault((s["law_id"], norm_num(s["section"])), []).append(i)
@@ -212,6 +270,23 @@ class LawSearch:
                         hits.append(i)
         return hits
 
+    def heading_scores(self, phrases: list[list[str]]) -> np.ndarray:
+        """How closely each heading matches the question, counting rare words more. A heading with extra words
+        ("House-trespass by night after preparation for hurt") scores lower than the plain one
+        ("House-trespass"), so the basic offence comes before its aggravated versions.
+        The question and each legal term added to it are compared on their own; the best match counts."""
+        idf = self.bm25.idf
+        weight = lambda ws: sum(max(idf.get(w, 0.0), 0.0) for w in ws)
+        totals = [(set(p), weight(set(p))) for p in phrases if p]
+        scores = np.zeros(len(self.sections))
+        for i, heading in enumerate(self.heading_words):
+            size = weight(heading)
+            for asked, total in totals:
+                both = weight(asked & heading)
+                if both:
+                    scores[i] = max(scores[i], 2 * both / (total + size))
+        return scores
+
     def search(self, question: str, province: str = "Punjab", k: int = 5) -> list[Hit]:
         ok = self.allowed(province)
         n = len(self.sections)
@@ -223,11 +298,15 @@ class LawSearch:
         _, horder = self.head_index.search(qv, n)
         head_rank = [i for i in horder[0] if ok[i]]
 
-        bm = self.bm25.get_scores(words(query))
+        query_words = words(query)
+        bm = self.bm25.get_scores(query_words)
         word_rank = [i for i in np.argsort(-bm) if ok[i] and bm[i] > 0]
 
+        hs = self.heading_scores([words(question)] + [words(t) for t in legal_terms(question)])
+        title_rank = [i for i in np.argsort(-hs, kind="stable") if ok[i] and hs[i] > 0]
+
         fused: dict[int, float] = {}
-        for ranking in (vec_rank, head_rank, word_rank):
+        for ranking in (vec_rank, head_rank, word_rank, title_rank):
             for rank, i in enumerate(ranking[:100]):
                 fused[i] = fused.get(i, 0) + 1 / (RRF_K + rank + 1)
 
