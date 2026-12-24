@@ -18,9 +18,13 @@ jobs:
           cache: pip
       - run: pip install -r requirements.txt
       - name: 15 gate questions (all must pass)
+        if: always()
         run: python -m tests.check_search
       - name: 50 labelled questions
+        if: always()
         run: python -m tests.run_eval
       - name: 40 holdout questions
+        if: always()
         run: python -m tests.run_eval --holdout
-      - run: python dump_vectors.py
+      - if: always()
+        run: python dump_vectors.py
