@@ -8,7 +8,6 @@ from __future__ import annotations
 
 import json
 import os
-import re
 import time
 
 import requests
@@ -54,33 +53,17 @@ def secret(name: str) -> str:
 
 # ---------------------------------------------------------------- Gemini
 
-_gemini_model: str | None = None
+# Flash-Lite answers these short, source-bound questions in 1 to 4 seconds. The newest Flash models, which the
+# app used to pick by itself, took 25 seconds or more or were refused as busy on the free tier.
+GEMINI_MODELS = ["gemini-3.5-flash-lite", "gemini-3.1-flash-lite"]
 
 
-def _rank_flash(names: list[str]) -> list[str]:
-    """Newest plain Flash model first; skip lite, image, audio, live and preview variants where possible."""
-    keep = [n.split("/")[-1] for n in names if re.fullmatch(r"(models/)?gemini-\d+(\.\d+)?-flash(-latest)?", n)]
-    version = lambda n: tuple(int(x) for x in re.findall(r"\d+", n.split("-flash")[0]))
-    return sorted(set(keep), key=version, reverse=True)
-
-
-def _gemini_candidates(client) -> list[str]:
-    global _gemini_model
-    if _gemini_model:
-        return [_gemini_model]
+def _gemini_candidates(client=None) -> list[str]:
     configured = secret("GEMINI_MODEL")
-    if configured:
-        return [configured]
-    try:
-        names = [m.name for m in client.models.list()]
-        ranked = _rank_flash(names)
-    except Exception:
-        ranked = []
-    return ranked[:2] or ["gemini-flash-latest", "gemini-2.5-flash"]
+    return [configured] if configured else GEMINI_MODELS
 
 
 def ask_gemini(system: str, prompt: str) -> tuple[dict, str]:
-    global _gemini_model
     key = secret("GEMINI_API_KEY")
     if not key:
         raise ModelError("no GEMINI_API_KEY")
@@ -102,7 +85,6 @@ def ask_gemini(system: str, prompt: str) -> tuple[dict, str]:
                     response_json_schema=ANSWER_SCHEMA,
                 ),
             )
-            _gemini_model = model
             return json.loads(res.text), f"gemini/{model}"
         except Exception as err:  # quota, overload, unknown model: try the next one, then Groq
             last = err

@@ -291,7 +291,7 @@ class LawSearch:
         named = set(self.laws_named(question))
         for i in fused:
             if self.sections[i]["law_id"] in named:
-                fused[i] += 0.01
+                fused[i] += 0.1
 
         hits, seen = [], set()
         for i in self.exact_sections(question, ok):
