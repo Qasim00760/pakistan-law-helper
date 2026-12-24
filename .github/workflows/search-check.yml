@@ -26,3 +26,4 @@ jobs:
       - name: 70 holdout questions
         if: always()
         run: python -m tests.run_eval --holdout
+      - run: for f in eval holdout; do sed "s/^/CSV$f /" tests/${f}_results.csv; done
