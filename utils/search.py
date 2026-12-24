@@ -32,6 +32,7 @@ HF_REPO = "Xenova/multilingual-e5-small"
 MODEL_FILES = {"tokenizer.json": "tokenizer.json", "model.onnx": "onnx/model_quantized.onnx"}
 MAX_TOKENS = 512
 RRF_K = 60
+TITLE_WEIGHT = 0.8  # heading match, a little less than the three full rankings
 
 # Short names people use for the laws, so "PPC 420" or "rent act section 15" finds the right law.
 LAW_ALIASES = {
@@ -94,6 +95,7 @@ LEGAL_TERMS = {
         "compensation for loss caused by breach of contract",
     "forced to sign|signed under threat|under pressure": "coercion undue influence free consent",
     "minor|underage|under 18": "competent to contract age of majority",
+    "security money|security deposit|advance rent|pagri": "contents of tenancy agreement",
     "guarantor*": "surety liability",
     "offer*": "proposal",
     "withdraw*|take back": "revocation",
@@ -306,9 +308,9 @@ class LawSearch:
         title_rank = [i for i in np.argsort(-hs, kind="stable") if ok[i] and hs[i] > 0]
 
         fused: dict[int, float] = {}
-        for ranking in (vec_rank, head_rank, word_rank, title_rank):
+        for ranking, weight in ((vec_rank, 1), (head_rank, 1), (word_rank, 1), (title_rank, TITLE_WEIGHT)):
             for rank, i in enumerate(ranking[:100]):
-                fused[i] = fused.get(i, 0) + 1 / (RRF_K + rank + 1)
+                fused[i] = fused.get(i, 0) + weight / (RRF_K + rank + 1)
 
         # A law named in the question ("rent act", "PPC") gets a small lift.
         named = set(self.laws_named(question))
