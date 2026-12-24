@@ -11,6 +11,7 @@ from __future__ import annotations
 
 import json
 import os
+import re
 import time
 
 from utils.search import PLAIN_QUESTIONS, load_sections
@@ -34,37 +35,51 @@ SCHEMA = {
 }
 
 
+def ask(client, batch: list[dict], models: list[str]) -> dict[str, list[str]]:
+    from google.genai import types
+
+    prompt = "\n\n".join(f"id: {s['id']}\n{s['law']}: {s['heading']}\n{s['text'][:1500]}" for s in batch)
+    wanted = {s["id"] for s in batch}
+    for model in models:
+        try:
+            res = client.models.generate_content(
+                model=model, contents=prompt,
+                config=types.GenerateContentConfig(system_instruction=SYSTEM, temperature=0.3,
+                                                   response_mime_type="application/json",
+                                                   response_json_schema=SCHEMA),
+            )
+            found = {i["id"]: [q.strip() for q in i["questions"] if q.strip()][:4] for i in json.loads(res.text)}
+            return {k: v for k, v in found.items() if k in wanted and v}
+        except Exception as err:  # busy or out of quota: next model, then the next pass
+            print(f"  {model}: {str(err)[:90]}", flush=True)
+            time.sleep(3)
+    return {}
+
+
 def main() -> None:
+    from concurrent.futures import ThreadPoolExecutor
+
     from google import genai
     from google.genai import types
 
-    client = genai.Client(api_key=os.environ["GEMINI_API_KEY"], http_options=types.HttpOptions(timeout=120_000))
+    client = genai.Client(api_key=os.environ["GEMINI_API_KEY"], http_options=types.HttpOptions(timeout=60_000))
+    available = [m.name.split("/")[-1] for m in client.models.list()]
+    models = [MODEL] + sorted((m for m in available if re.fullmatch(r"gemini-[\d.]+-flash(-lite)?", m) and m != MODEL),
+                              key=lambda m: "lite" not in m)
+    print("models:", models)
     sections = load_sections()
     done = json.loads(PLAIN_QUESTIONS.read_text(encoding="utf-8")) if PLAIN_QUESTIONS.exists() else {}
-    for attempt in range(6):
+    for attempt in range(8):
         todo = [s for s in sections if s["id"] not in done]
         if not todo:
             break
         print(f"pass {attempt + 1}: {len(todo)} sections left", flush=True)
-        for i in range(0, len(todo), BATCH):
-            batch = todo[i : i + BATCH]
-            prompt = "\n\n".join(f"id: {s['id']}\n{s['law']}: {s['heading']}\n{s['text'][:1500]}" for s in batch)
-            try:
-                res = client.models.generate_content(
-                    model=MODEL, contents=prompt,
-                    config=types.GenerateContentConfig(system_instruction=SYSTEM, temperature=0.3,
-                                                       response_mime_type="application/json",
-                                                       response_json_schema=SCHEMA),
-                )
-                wanted = {s["id"] for s in batch}
-                for item in json.loads(res.text):
-                    questions = [q.strip() for q in item["questions"] if q.strip()][:4]
-                    if item["id"] in wanted and questions:
-                        done[item["id"]] = questions
-            except Exception as err:
-                print(f"  batch {i // BATCH}: {type(err).__name__} {str(err)[:150]}", flush=True)
-                time.sleep(20)
-            time.sleep(4)  # free-tier limit per minute
+        batches = [todo[i : i + BATCH] for i in range(0, len(todo), BATCH)]
+        with ThreadPoolExecutor(3) as pool:
+            for found in pool.map(lambda b: ask(client, b, models), batches):
+                done.update(found)
+        order = {s["id"]: n for n, s in enumerate(sections)}
+        done = dict(sorted(done.items(), key=lambda kv: order[kv[0]]))
         PLAIN_QUESTIONS.write_text(json.dumps(done, ensure_ascii=False, indent=0), encoding="utf-8")
     print(f"{len(done)}/{len(sections)} sections have questions")
 

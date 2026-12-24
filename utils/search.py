@@ -210,6 +210,12 @@ def build_index():
         index = faiss.IndexFlatIP(vecs.shape[1])
         index.add(vecs)
         faiss.write_index(index, str(INDEX_DIR / f"{name}.faiss"))
+    plain = json.loads(PLAIN_QUESTIONS.read_text(encoding="utf-8"))
+    pairs = [(i, q) for i, s in enumerate(sections) for q in plain.get(s["id"], [])]
+    index = faiss.IndexFlatIP(vecs.shape[1])
+    index.add(emb.encode([f"passage: {q}" for _, q in pairs]))
+    faiss.write_index(index, str(INDEX_DIR / "questions.faiss"))
+    (INDEX_DIR / "question_sections.json").write_text(json.dumps([i for i, _ in pairs]), encoding="utf-8")
     (INDEX_DIR / "ids.json").write_text(json.dumps([s["id"] for s in sections]), encoding="utf-8")
     print(f"indexed {len(sections)} sections, {vecs.shape[1]} dimensions")
 
@@ -244,8 +250,13 @@ class LawSearch:
             raise RuntimeError("The saved index does not match data/sections.jsonl. Run: python -m utils.search build")
         self.index = faiss.read_index(str(INDEX_DIR / "sections.faiss"))
         self.head_index = faiss.read_index(str(INDEX_DIR / "headings.faiss"))
+        self.question_index = faiss.read_index(str(INDEX_DIR / "questions.faiss"))
+        self.question_sections = json.loads((INDEX_DIR / "question_sections.json").read_text(encoding="utf-8"))
+        plain = json.loads(PLAIN_QUESTIONS.read_text(encoding="utf-8"))
         self.embedder = embedder or Embedder()
         self.bm25 = BM25Okapi([words(f"{s['law']} {s['heading']} {s['heading']} {s['text']}") for s in self.sections])
+        # Word search over the plain questions, next to the one over the law text
+        self.plain_bm25 = BM25Okapi([words(f"{s['heading']} {' '.join(plain.get(s['id'], []))}") for s in self.sections])
         self.heading_words = [set(words(s["heading"])) for s in self.sections]
         self.by_law_num: dict[tuple[str, str], list[int]] = {}
         for i, s in enumerate(self.sections):
@@ -301,10 +312,16 @@ class LawSearch:
         _, horder = self.head_index.search(qv, n)
         head_rank = [i for i in horder[0] if ok[i]]
 
+        # Each section's best-matching plain question decides its place
+        _, qorder = self.question_index.search(qv, 400)
+        plain_rank = [i for i in dict.fromkeys(self.question_sections[j] for j in qorder[0]) if ok[i]]
+
         query_words = words(query)
         bm = self.bm25.get_scores(query_words)
         word_rank = [i for i in np.argsort(-bm) if ok[i] and bm[i] > 0]
 
+        pbm = self.plain_bm25.get_scores(query_words)
+        plain_word_rank = [i for i in np.argsort(-pbm) if ok[i] and pbm[i] > 0]
         hs = self.heading_scores([words(question)] + [words(t) for t in legal_terms(question)])
         title_rank = [i for i in np.argsort(-hs, kind="stable") if ok[i] and hs[i] > 0]
 
