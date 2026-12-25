@@ -18,6 +18,7 @@ has do not cover the question, it says so.
   with its citations.
 - Every section number and law name in the answer is checked against the sections that were sent.
   If one does not match, the answer is not shown.
+- A section whose heading refers to others ("offences defined in Sections 161 and 165") brings those along.
 - Requests for help breaking the law or making fake documents are refused politely. Questions *about*
   such offences ("what is the punishment for forgery?") are answered normally.
 - The answer is written in the language of the question: English, Urdu script or Roman Urdu. Citations

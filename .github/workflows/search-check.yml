@@ -3,7 +3,7 @@ name: Search check
 # Measures the search on its own: is the correct section among the first 5 results? No API key needed.
 on:
   push:
-    paths: ["utils/**", "data/**", "tests/**", "requirements.txt", ".github/workflows/search-check.yml"]
+    paths: ["utils/**", "prompts/**", "data/**", "tests/**", "requirements.txt", ".github/workflows/search-check.yml"]
   workflow_dispatch:
 
 jobs:
@@ -17,6 +17,8 @@ jobs:
           python-version: "3.12"
           cache: pip
       - run: pip install -r requirements.txt
+      - name: Citation check
+        run: pip install -q pytest && python -m pytest -q tests
       - name: 15 gate questions (all must pass)
         if: always()
         run: python -m tests.check_search

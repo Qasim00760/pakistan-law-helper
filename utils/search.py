@@ -217,6 +217,20 @@ class LawSearch:
         for i, s in enumerate(self.sections):
             self.by_law_num.setdefault((s["law_id"], norm_num(s["section"])), []).append(i)
 
+    def with_referenced(self, hits: list[Hit], limit: int = 3) -> list[Hit]:
+        """Add the sections that a hit's heading refers to. "Punishment for abetment of offences defined in
+        Sections 161 and 165" cannot be understood without sections 161 and 165."""
+        have, extra = {h.section["id"] for h in hits}, []
+        for h in hits:
+            refs = re.search(r"\bsections?\s+(\d.*)", h.section["heading"], re.I)
+            for n in re.findall(r"\d{1,3}(?:-?[A-Z]{1,2})?\b", refs.group(1)) if refs else []:
+                for i in self.by_law_num.get((h.section["law_id"], norm_num(n)), []):
+                    s = self.sections[i]
+                    if s["id"] not in have:
+                        have.add(s["id"])
+                        extra.append(Hit(s, 0.0, f"referred to by section {h.section['section']}"))
+        return hits + extra[:limit]
+
     def allowed(self, province: str) -> np.ndarray:
         """Federal laws apply everywhere; a province's own laws only when that province is chosen."""
         return np.array([s["province"] == "Federal" or s["province"] == province for s in self.sections])

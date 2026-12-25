@@ -2,7 +2,8 @@
 
 The check: every section number written in the answer, and every citation, must be one of the sections
 that were sent to the model. A single section the search did not send means the model made it up, so the
-answer is not shown. The same applies to a law name that was not sent.
+answer is not shown. The same applies to a law name that was not sent. The one exception: a number that a sent section itself mentions may be repeated in the
+explanation, but never used as a citation.
 
 Requests to break the law or make fake papers are refused before any search or model call.
 """
@@ -79,6 +80,8 @@ UNLAWFUL_REQUEST_URDU = re.compile(r"(جعلی|نقلی|رشوت)[^؟?.!]{0,60}?
 # "section 6", "sections 6, 12 and 19", "s. 302", "section 17-A(1)"
 SECTION_IN_TEXT = re.compile(r"\b(?:sections?|secs?\.?|s\.)\s+((?:\d{1,3}(?:-?[A-Z]{1,2})?(?:\([^)]{1,6}\))*(?:\s*(?:,|and|or|to|&)\s*)?)+)", re.I)
 NUMBER = re.compile(r"\d{1,3}(?:-?[A-Z]{1,2})?(?![A-Za-z\d])")
+# A formal citation: "(Pakistan Penal Code 1860, section 379)"
+CITATION = re.compile(r"\([^()]*\b\d{4},\s*(?:sections?|s\.)\s[^()]*(?:\([^()]*\)[^()]*)*\)", re.I)
 SUBSECTION = re.compile(r"\([^)]{1,6}\)")
 
 
@@ -120,7 +123,12 @@ def verify(answer: str, citations: list[dict], hits: list[Hit]) -> list[str]:
     sent_laws = {h.section["law"].lower() for h in hits}
     problems = []
 
-    for n in sorted(section_numbers(answer) - sent_nums):
+    # A sent section may itself name others ("contravenes section 5 or sections 7 to 13"). Repeating that in
+    # the explanation is faithful to the law; using such a section as a citation is not allowed.
+    named_in_sent = set().union(*(section_numbers(f"{h.section['heading']} {h.section['text']}") for h in hits))
+    cited = set().union(*(section_numbers(c) for c in CITATION.findall(answer)))
+    mentioned = section_numbers(CITATION.sub(" ", answer))
+    for n in sorted((cited - sent_nums) | (mentioned - sent_nums - named_in_sent)):
         problems.append(f"the answer mentions section {n}, which was not sent")
     for c in citations:
         if (str(c.get("law", "")).lower(), norm_num(str(c.get("section", "")))) not in sent_pairs:
@@ -138,7 +146,7 @@ def answer_question(question: str, search: LawSearch, province: str = "Punjab") 
     if is_unlawful_request(question):
         return Result("refused", msg["refused"], language=lang)
 
-    hits = search.search(question, province=province, k=SECTIONS_SENT)
+    hits = search.with_referenced(search.search(question, province=province, k=SECTIONS_SENT))
     prompt = (
         f"Sections found for this question:\n\n{context(hits)}\n\nQuestion: {question}\n\n"
         f"Write the answer in {lang}."
